@@ -240,3 +240,23 @@ impl Condvar {
     }
 }
 impl Default for Condvar { fn default() -> Self { Self::new() } }
+
+// ============================================================================
+// thread — real threads sharing the caller's address space (seL4 VSpace share).
+// ============================================================================
+
+pub mod thread {
+    use libeasyrt as e;
+
+    /// Spawn a thread that runs `f(arg)` on `stack` (a caller-provided stack
+    /// region; pass the TOP address). The thread shares this address space, so
+    /// it sees all statics/heap of the caller. Returns the tid or None.
+    ///
+    /// `f` must be an `extern "C" fn(u64) -> !` (it should SYS_EXIT at the end).
+    pub fn spawn_on_stack(f: extern "C" fn(u64) -> !, stack_top: u64, arg: u64) -> Option<usize> {
+        e::thread_create(f as usize as u64, stack_top, arg)
+    }
+
+    /// Yield the current thread's CPU to the scheduler.
+    pub fn yield_now() { e::yield_now(); }
+}

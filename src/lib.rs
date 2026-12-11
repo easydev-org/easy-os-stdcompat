@@ -259,4 +259,15 @@ pub mod thread {
 
     /// Yield the current thread's CPU to the scheduler.
     pub fn yield_now() { e::yield_now(); }
+
+    /// Block the current thread until [`unpark`] targets it. Lost-wakeup-safe:
+    /// an unpark issued before this call returns it immediately. This is the
+    /// primitive behind tokio's `thread::park`/`unpark`.
+    pub fn park() { e::thread_park(); }
+
+    /// Wake `tid` if parked, or latch a pending unpark for its next park().
+    pub fn unpark(tid: usize) -> bool { e::thread_unpark(tid) }
+
+    /// The id of the current thread (== its tid).
+    pub fn current_id() -> usize { e::self_tid() as usize }
 }

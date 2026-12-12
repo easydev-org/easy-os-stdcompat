@@ -271,3 +271,152 @@ pub mod thread {
     pub fn current_id() -> usize { e::self_tid() as usize }
 }
 
+// ============================================================================
+// alloc-shaped re-exports: so shared code can write `plat::alloc_re::Vec<T>`
+// on easyos and `std`-equivalents on Linux with the same source shape.
+// ============================================================================
+
+pub mod alloc_re {
+    pub use alloc::vec::Vec;
+    pub use alloc::string::String;
+    pub use alloc::string::ToString;
+    pub use alloc::boxed::Box;
+    pub use alloc::sync::Arc;
+    pub use alloc::rc::Rc;
+    pub use alloc::borrow::ToOwned;
+    pub use alloc::format;
+    pub use alloc::vec;
+    pub use alloc::collections::VecDeque;
+    pub use alloc::collections::BTreeMap;
+    pub use alloc::collections::BTreeSet;
+}
+
+// ============================================================================
+// io: a std::io-shaped subset (Error/ErrorKind/Read/Write). easyos has no fds;
+// these are implemented over capability/IPC sinks by callers. The traits let
+// device models (e.g. UART sinks) stay generic without pulling in std.
+// ============================================================================
+
+pub mod io {
+    use alloc::string::String;
+    use alloc::boxed::Box;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum ErrorKind {
+        NotFound,
+        PermissionDenied,
+        InvalidInput,
+        InvalidData,
+        WriteZero,
+        UnexpectedEof,
+        WouldBlock,
+        Interrupted,
+        Other,
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct Error {
+        kind: ErrorKind,
+        msg: Option<String>,
+    }
+
+    impl Error {
+        pub fn new(kind: ErrorKind, msg: &str) -> Error {
+            Error { kind, msg: Some(String::from(msg)) }
+        }
+        pub fn other(msg: &str) -> Error { Error::new(ErrorKind::Other, msg) }
+        pub fn kind(&self) -> ErrorKind { self.kind }
+        /// A short human-readable detail (empty if none). std exposes `to_string`;
+        /// we provide the same name for source compatibility.
+        pub fn to_string(&self) -> String {
+            match &self.msg { Some(m) => m.clone(), None => String::new() }
+        }
+    }
+
+    impl core::fmt::Display for Error {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            match &self.msg { Some(m) => f.write_str(m), None => f.write_str("io error") }
+        }
+    }
+
+    pub type Result<T> = core::result::Result<T, Error>;
+
+    /// std::io::Read-shaped trait.
+    pub trait Read {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize>;
+        fn read_exact(&mut self, mut buf: &mut [u8]) -> Result<()> {
+            while !buf.is_empty() {
+                let n = self.read(buf)?;
+                if n == 0 { return Err(Error::new(ErrorKind::UnexpectedEof, "eof")); }
+                let tmp = buf; buf = &mut tmp[n..];
+            }
+            Ok(())
+        }
+    }
+
+    /// std::io::Write-shaped trait.
+    pub trait Write {
+        fn write(&mut self, buf: &[u8]) -> Result<usize>;
+        fn flush(&mut self) -> Result<()> { Ok(()) }
+        fn write_all(&mut self, mut buf: &[u8]) -> Result<()> {
+            while !buf.is_empty() {
+                let n = self.write(buf)?;
+                if n == 0 { return Err(Error::new(ErrorKind::WriteZero, "write zero")); }
+                buf = &buf[n..];
+            }
+            Ok(())
+        }
+    }
+
+    /// A zero-length sink (std::io::sink equivalent).
+    pub struct Sink;
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> Result<usize> { Ok(buf.len()) }
+        fn flush(&mut self) -> Result<()> { Ok(()) }
+    }
+
+    /// Boxed writers so callers can hand a `dyn Write` around like std.
+    pub type BoxWrite = Box<dyn Write + Send>;
+}
+
+// ============================================================================
+// collections re-export (std::collections subset used by shared code).
+// ============================================================================
+
+pub mod collections {
+    pub use alloc::collections::VecDeque;
+    pub use alloc::collections::BTreeMap;
+    pub use alloc::collections::BTreeSet;
+}
+
+// ============================================================================
+// process/env: minimal shims. easyos has no process env/PID; these return
+// harmless defaults so shared code path-compiles. `id()` uses self tid.
+// ============================================================================
+
+pub mod process {
+    pub fn id() -> u32 { libeasyrt::self_tid() as u32 }
+}
+
+pub mod env {
+    use alloc::string::String;
+    /// No environment on easyos: always None. (Shared code that gates optional
+    /// behavior on an env var simply takes the default branch.)
+    pub fn var_os(_key: &str) -> Option<String> { None }
+    pub fn var(_key: &str) -> Option<String> { None }
+}
+
+
+// ============================================================================
+// `plat` uniform surface: top-level names that mirror the `std::` paths shared
+// code uses, so `use stdcompat as plat;` (easyos) and `use std as plat;`
+// (Linux) make the SAME source compile. Only the alias line differs per target.
+// ============================================================================
+pub use alloc::vec::Vec;
+pub use alloc::string::String;
+pub use alloc::boxed::Box;
+pub use alloc::sync::Arc;
+pub use alloc::format;
+pub use alloc::vec;
+pub use io::{Read, Write, Error as IoError, Result as IoResult, ErrorKind as IoErrorKind};
+pub use collections::{VecDeque, BTreeMap, BTreeSet};

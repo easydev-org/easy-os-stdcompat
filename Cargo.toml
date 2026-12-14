@@ -5,4 +5,6 @@ edition = "2021"
 [lib]
 path = "src/lib.rs"
 [dependencies]
-libeasyrt = { path = "../easy-os-libeasyrt" }
+# libeasyrt is a separate repo; pin it by git so stdcompat is self-contained when
+# itself consumed as a git dependency (a local path would not resolve then).
+libeasyrt = { git = "https://github.com/easydev-org/easy-os-libeasyrt.git", rev = "2bbf5fa005c786358fcc883c250120a77fd54f03" }

@@ -7,4 +7,4 @@ path = "src/lib.rs"
 [dependencies]
 # libeasyrt is a separate repo; pin it by git so stdcompat is self-contained when
 # itself consumed as a git dependency (a local path would not resolve then).
-libeasyrt = { git = "https://github.com/easydev-org/easy-os-libeasyrt.git", rev = "fa7ed79079ef3a2d3adb7d35ef0b0c1804beb408" }
+libeasyrt = { git = "https://github.com/easydev-org/easy-os-libeasyrt.git", rev = "77e2d07fceb51ec52911995fa172beec11f73dcc" }

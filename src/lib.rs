@@ -25,7 +25,7 @@ use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 mod heap {
     use core::alloc::{GlobalAlloc, Layout};
     use core::sync::atomic::{AtomicUsize, Ordering};
-    use libeasyrt as e;
+    use easyrt as e;
 
     pub struct Bump {
         base: AtomicUsize,   // 0 until init
@@ -92,7 +92,7 @@ fn wake_fn(_: *const ()) {
     // Wake the thread that is currently parked in block_on (if any).
     WAKE_FLAG.store(true, Ordering::SeqCst);
     let t = unpark_tid();
-    if t != 0 { libeasyrt::thread_unpark(t); }
+    if t != 0 { easyrt::thread_unpark(t); }
 }
 
 fn waker() -> Waker {
@@ -114,7 +114,7 @@ pub fn block_on<F: Future>(fut: F) -> F::Output {
     let w = waker();
     let mut cx = Context::from_waker(&w);
     // Advertise our tid so wakers can unpark us.
-    PARK_TID.store(libeasyrt::self_tid() as usize, Ordering::SeqCst);
+    PARK_TID.store(easyrt::self_tid() as usize, Ordering::SeqCst);
     loop {
         WAKE_FLAG.store(false, Ordering::SeqCst);
         match fut.as_mut().poll(&mut cx) {
@@ -122,7 +122,7 @@ pub fn block_on<F: Future>(fut: F) -> F::Output {
             Poll::Pending => {
                 // Lost-wakeup-safe: only park if no wake arrived while polling.
                 if !WAKE_FLAG.load(Ordering::SeqCst) {
-                    libeasyrt::thread_park();
+                    easyrt::thread_park();
                 }
             }
         }
@@ -155,13 +155,22 @@ impl Duration {
     pub const fn as_nanos(&self) -> u128 { (self.secs as u128) * 1_000_000_000 + (self.nanos as u128) }
 }
 
+/// Ticks-per-second for `easyrt::clock_ticks()`. easyrt no longer exports a
+/// clock_hz(); the value differs by backend: base-linux clock_ticks() is
+/// milliseconds (1000 Hz), the bare-metal microkernel clock page ticks at 100 Hz
+/// (timer::init(100)). SYS_SLEEP / Sleep below take ticks in this same unit.
+#[inline]
+fn tick_hz() -> u64 {
+    if cfg!(target_os = "linux") { 1000 } else { 100 }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Instant { ticks: u64 }
 impl Instant {
-    #[inline] pub fn now() -> Instant { Instant { ticks: libeasyrt::clock_ticks() } }
+    #[inline] pub fn now() -> Instant { Instant { ticks: easyrt::clock_ticks() } }
     #[inline] pub fn duration_since(&self, earlier: Instant) -> Duration {
         let d = self.ticks.saturating_sub(earlier.ticks);
-        let hz = libeasyrt::clock_hz().max(1);
+        let hz = tick_hz().max(1);
         let nanos = (d as u128) * 1_000_000_000 / (hz as u128);
         Duration { secs: (nanos / 1_000_000_000) as u64, nanos: (nanos % 1_000_000_000) as u32 }
     }
@@ -176,7 +185,7 @@ impl Instant {
 pub struct Sleep { ticks: u64, done: bool }
 impl Sleep {
     pub fn new(d: Duration) -> Self {
-        let hz = libeasyrt::clock_hz().max(1);
+        let hz = tick_hz().max(1);
         let mut ticks = (d.as_nanos() * (hz as u128) / 1_000_000_000) as u64;
         if ticks == 0 && d.as_nanos() > 0 { ticks = 1; }
         Sleep { ticks, done: false }
@@ -188,7 +197,7 @@ impl Future for Sleep {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         // Cooperative wait in one poll (a reactor would register a timer + return
         // Pending; the interface is identical for callers).
-        if !self.done { self.done = true; if self.ticks > 0 { libeasyrt::sleep(self.ticks); } }
+        if !self.done { self.done = true; if self.ticks > 0 { easyrt::sleep(self.ticks); } }
         cx.waker().wake_by_ref();
         Poll::Ready(())
     }
@@ -220,17 +229,17 @@ impl<T> Mutex<T> {
             if self.owner.load(Ordering::SeqCst) != 0 {
                 // busy-yield a few times is enough for the cooperative single-core
                 // executor; park is used by higher layers when the holder is known.
-                libeasyrt::yield_now();
+                easyrt::yield_now();
             } else {
-                libeasyrt::yield_now();
+                easyrt::yield_now();
             }
         }
-        self.owner.store(libeasyrt::self_tid() as usize, Ordering::SeqCst);
+        self.owner.store(easyrt::self_tid() as usize, Ordering::SeqCst);
         MutexGuard { m: self }
     }
     pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
         if self.locked.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
-            self.owner.store(libeasyrt::self_tid() as usize, Ordering::SeqCst);
+            self.owner.store(easyrt::self_tid() as usize, Ordering::SeqCst);
             Some(MutexGuard { m: self })
         } else { None }
     }
@@ -248,10 +257,10 @@ pub struct Condvar { notif: Option<usize> }
 impl Condvar {
     pub const fn with_notification(slot: usize) -> Self { Condvar { notif: Some(slot) } }
     pub const fn new() -> Self { Condvar { notif: None } }
-    pub fn notify_one(&self) { if let Some(s) = self.notif { libeasyrt::notify_bits(s, 1); } }
-    pub fn notify_all(&self) { if let Some(s) = self.notif { libeasyrt::notify_bits(s, 1); } }
+    pub fn notify_one(&self) { if let Some(s) = self.notif { easyrt::notify_bits(s, 1); } }
+    pub fn notify_all(&self) { if let Some(s) = self.notif { easyrt::notify_bits(s, 1); } }
     pub fn wait(&self) {
-        match self.notif { Some(s) => { libeasyrt::wait_notify(s); }, None => libeasyrt::yield_now() }
+        match self.notif { Some(s) => { easyrt::wait_notify(s); }, None => easyrt::yield_now() }
     }
 }
 impl Default for Condvar { fn default() -> Self { Self::new() } }
@@ -261,7 +270,7 @@ impl Default for Condvar { fn default() -> Self { Self::new() } }
 // ============================================================================
 
 pub mod thread {
-    use libeasyrt as e;
+    use easyrt as e;
     pub fn spawn_on_stack(f: extern "C" fn(u64) -> !, stack_top: u64, arg: u64) -> Option<usize> {
         e::thread_create(f as usize as u64, stack_top, arg)
     }
@@ -395,7 +404,7 @@ pub mod collections {
 // ============================================================================
 
 pub mod process {
-    pub fn id() -> u32 { libeasyrt::self_tid() as u32 }
+    pub fn id() -> u32 { easyrt::self_tid() as u32 }
 }
 
 pub mod env {

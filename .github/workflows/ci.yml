@@ -1,0 +1,42 @@
+name: ci
+
+# stdcompat CI: compile for all three bare-metal targets.
+#
+# stdcompat is the no_std tokio-compatible layer over easyrt (async block_on,
+# Mutex/Condvar, threads, untyped-backed global allocator). It has no host-side
+# runtime tests (it needs the kernel + easyrt syscalls at runtime); this job
+# granks the compile of the crate against easyrt branch main on all three
+# architectures so API drift is caught early.
+#
+# Manual trigger only (project convention, same as the other easyos repos).
+
+on:
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout stdcompat
+        uses: actions/checkout@v4
+
+      - name: Install Rust + bare-metal targets
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-unknown-none aarch64-unknown-none riscv64gc-unknown-none-elf
+          rustc --version
+
+      - name: Resolve easyrt branch main
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo update -p easyrt 2>&1 | tail -2 || true
+
+      - name: Compile stdcompat for all bare-metal targets
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          for t in x86_64-unknown-none aarch64-unknown-none riscv64gc-unknown-none-elf; do
+            echo "=== stdcompat: $t ==="
+            cargo build --release --target "$t"
+          done
